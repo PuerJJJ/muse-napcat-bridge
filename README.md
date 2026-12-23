@@ -18,7 +18,7 @@
                         ▼
                    Muse 侧监听（Hook 轮询队列）
                    · 超过 30 分钟的旧消息丢弃，不积压补发
-                   · 消息转入一个 Muse 旁聊天（独立会话）
+                   · 唤醒一个处理者：读上下文 → 写回复 → 直发
                         │ 回复
                         ▼
                    NapCat HTTP API ──▶ 用户主号 QQ
@@ -57,7 +57,13 @@
      -v ./data:/data muse-napcat-bridge
    ```
    把 `bridge.py` 里的 `ALLOWED_USER` 改成你自己的主号 QQ。
-4. Muse 侧：用 Hook 轮询 `inbox.jsonl`（见 `examples/hook-poll.sh`），有新消息时唤醒 Muse，把消息转入一个专用旁聊天；Muse 的回复经 NapCat HTTP API `send_private_msg` 发回。
+4. Muse 侧：用 Hook 轮询 `inbox.jsonl`（见 `examples/hook-poll.sh`），有新消息时唤醒一个处理者，由它**在一个闭环内**完成：读上下文 → 以普洱身份写回复 → 经 NapCat HTTP API `send_private_msg` 直发回 QQ。
+
+### 踩过的坑（实现细节，重要）
+
+- **不要做「A 聊天回复 → B 聊天转发」的两段式**：实测中中间层会出现「只写了回复、没执行发送」或转发工具不可用的情况，消息会静默丢失。闭环必须由同一个处理者在一次唤醒内完成发送，并检查 `retcode == 0`。
+- **每条回复都要有发送回执**：NapCat 返回的 `message_id` 记进日志，用户问「怎么没回」时能逐条对账。
+- 入站侧则相反，要稳：WebSocket 推送 + 落盘队列 + 去重，任何一段挂了重启后都能续上。
 
 ## 稳定性说明（重要）
 

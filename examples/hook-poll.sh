@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
-# Muse 侧 Hook 检测器示例：轮询 dc 上的 inbox.jsonl，有新行就唤醒 Muse 处理。
+# Muse 侧 Hook 检测器示例：轮询服务器上的 inbox.jsonl，有新行就唤醒处理者。
+# 处理者的指令要点（在 Hook 的 prompt 里写明）：
+#   1. 只处理 30 分钟内的消息，更旧的丢弃（防积压补发）；
+#   2. 读旁聊天/历史上下文后以助手身份写回复；
+#   3. 在同一次唤醒内用 NapCat HTTP API send_private_msg 直发回 QQ，
+#      并检查 retcode == 0 —— 不要做「回复交给另一个会话转发」的两段式，实测会丢消息。
 # 依赖 $HATCH_HOOK_RUNTIME / $HATCH_HOOK_STATE_DIR（Muse Hook 运行时提供）。
 set -euo pipefail
 source "$HATCH_HOOK_RUNTIME"
