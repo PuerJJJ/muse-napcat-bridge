@@ -38,8 +38,8 @@ def seg_parse(message):
             out.append("[视频]")
             media.append({"type": "video", "file": d.get("file", ""), "url": d.get("url", "")})
         elif t == "file":
-            out.append("[文件:%s]" % d.get("name", ""))
-            media.append({"type": "file", "file": d.get("file", ""), "name": d.get("name", ""), "url": d.get("url", "")})
+            out.append("[文件:%s]" % (d.get("name") or d.get("file", "")))
+            media.append({"type": "file", "file": d.get("file", ""), "name": d.get("name", ""), "file_id": d.get("file_id", ""), "file_size": d.get("file_size", ""), "url": d.get("url", "")})
         elif t == "face":
             out.append("[表情]")
         elif t == "at":
