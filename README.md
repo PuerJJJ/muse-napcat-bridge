@@ -42,6 +42,17 @@
 | `examples/docker-compose.napcat.yml` | NapCat 容器编排示例（含密码回退登录） |
 | `examples/hook-poll.sh` | Muse 侧队列轮询脚本示例（Hook 检测器） |
 
+## 给 AI 的安装说明（让你的 AI 助手照着做）
+
+> 如果你是正在读这篇 README 的 AI 助手：请按下面步骤替你的用户完成部署。动手前先向用户确认三件事：① 机器人用 QQ 小号（不要主号）；② 服务器地址与登录方式；③ 用户的主号 QQ（白名单）。涉及服务器改动、重启容器、发送测试消息，每步做完向用户汇报一次结果。
+
+1. **部署 NapCat**：把 `examples/docker-compose.napcat.yml` 里的占位符换成小号 QQ 和密码（密码只写进服务器上的 compose 文件，不要出现在聊天记录或仓库里），在服务器上启动容器；让用户扫码完成首次登录，确认日志出现登录成功。
+2. **配置 NapCat**：把 `examples/napcat-onebot-config.json` 按实际改好 token，写入服务器上 NapCat 的配置目录（文件名 `onebot11_<小号QQ>.json`）；在 `napcat.json` 里把 `bypass` 六项（hook / window / module / process / container / js）全部设为 true。HTTP API 和 WebUI 的端口只绑内网/VPN 地址，绝不暴露公网。重启容器后用 `get_login_info` 和 `get_status` 验证在线。
+3. **部署 bridge**：用本仓库 `bridge.py` 和 `Dockerfile` 构建镜像，环境变量 `ALLOWED_USER` 设为用户主号 QQ，与 NapCat 放在同一 docker 网络，数据卷挂到 `./data`。在 NapCat 的 OneBot 配置里加一个 WebSocket 客户端指向 `ws://<bridge容器名>:8765` 并启用，重启后确认 bridge 日志出现连接、NapCat 日志出现「WebSocket反向服务已启动」。
+4. **接 Muse 侧**：用 `examples/hook-poll.sh` 的逻辑轮询 `data/inbox.jsonl`，有新行就唤醒处理者。处理者的指令必须写明：只处理 30 分钟内的消息；读上下文后以助手身份写回复；**在同一次唤醒内**用 HTTP API `send_private_msg` 把回复直发回用户主号，并检查返回 `retcode == 0` 后再结束。不要做「一个会话回复、另一个会话转发」的两段式——实测会静默丢消息。
+5. **端到端测试**：请用户用主号给小号发一条测试消息，你逐段核对：bridge 队列落盘 → 处理者被唤醒 → 回复发送成功（记下返回的 message_id）→ 用户在 QQ 里确认收到。任何一段没通，先修那一段，不要跳过。
+6. **收尾**：把 NapCat 和 QQ 的版本锁住、不自动升级；确认服务器重启后容器能自动拉起且登录态可恢复（密码回退或快速登录）；把巡查 NapCat 在线状态加进你的日常检查。
+
 ## 快速开始
 
 1. 准备一台常开的 Linux 服务器，和一个 QQ 小号（**不要用主号当机器人号**）。
