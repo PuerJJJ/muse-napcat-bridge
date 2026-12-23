@@ -1,0 +1,19 @@
+services:
+  napcat:
+    image: mlikiowa/napcat-docker:latest
+    container_name: napcat
+    restart: unless-stopped
+    command: -q [YOUR_BOT_QQ]
+    environment:
+      - NAPCAT_UID=1000
+      - NAPCAT_GID=1000
+      - ACCOUNT=[YOUR_BOT_QQ]
+      # 密码回退登录：登录态失效时自动用密码重登，扫码兜底。切勿把真实密码提交到仓库。
+      - NAPCAT_QUICK_PASSWORD=[YOUR_BOT_PASSWORD]
+    ports:
+      # 只绑内网 / Tailscale 地址，绝不要 0.0.0.0 暴露公网
+      - "[TAILNET_IP]:6099:6099"
+      - "[TAILNET_IP]:3000:3000"
+    volumes:
+      - ./config:/app/napcat/config
+      - ./qq:/app/.config/QQ
