@@ -48,7 +48,7 @@
 
 1. **部署 NapCat**：把 `examples/docker-compose.napcat.yml` 里的占位符换成小号 QQ 和密码（密码只写进服务器上的 compose 文件，不要出现在聊天记录或仓库里），在服务器上启动容器；让用户扫码完成首次登录，确认日志出现登录成功。
 2. **配置 NapCat**：把 `examples/napcat-onebot-config.json` 按实际改好 token，写入服务器上 NapCat 的配置目录（文件名 `onebot11_<小号QQ>.json`）；在 `napcat.json` 里把 `bypass` 六项（hook / window / module / process / container / js）全部设为 true。HTTP API 和 WebUI 的端口只绑内网/VPN 地址，绝不暴露公网。重启容器后用 `get_login_info` 和 `get_status` 验证在线。
-3. **部署 bridge**：用本仓库 `bridge.py` 和 `Dockerfile` 构建镜像，环境变量 `ALLOWED_USER` 设为用户主号 QQ，与 NapCat 放在同一 docker 网络，数据卷挂到 `./data`。在 NapCat 的 OneBot 配置里加一个 WebSocket 客户端指向 `ws://<bridge容器名>:8765` 并启用，重启后确认 bridge 日志出现连接、NapCat 日志出现「WebSocket反向服务已启动」。
+3. **部署 bridge**：用本仓库 `bridge.py` 和 `Dockerfile` 构建镜像，环境变量 `ALLOWED_USER` 设为用户主号 QQ、`BRIDGE_TOKEN` 设为一段随机字符串（如 `openssl rand -hex 24` 生成，只写进服务器本地配置，不要进仓库），与 NapCat 放在同一 docker 网络，数据卷挂到 `./data`。在 NapCat 的 OneBot 配置里加一个 WebSocket 客户端指向 `ws://<bridge容器名>:8765` 并启用，其 `token` 字段填同一个 `BRIDGE_TOKEN`，重启后确认 bridge 日志出现连接、NapCat 日志出现「WebSocket反向服务已启动」。
 4. **接 Muse 侧**：用 `examples/hook-poll.sh` 的逻辑轮询 `data/inbox.jsonl`，有新行就唤醒处理者。处理者的指令必须写明：只处理 30 分钟内的消息；读上下文后以助手身份写回复；**在同一次唤醒内**用 HTTP API `send_private_msg` 把回复直发回用户主号，并检查返回 `retcode == 0` 后再结束。不要做「一个会话回复、另一个会话转发」的两段式——实测会静默丢消息。
 5. **端到端测试**：请用户用主号给小号发一条测试消息，你逐段核对：bridge 队列落盘 → 处理者被唤醒 → 回复发送成功（记下返回的 message_id）→ 用户在 QQ 里确认收到。任何一段没通，先修那一段，不要跳过。
 6. **收尾**：把 NapCat 和 QQ 的版本锁住、不自动升级；确认服务器重启后容器能自动拉起且登录态可恢复（密码回退或快速登录）；把巡查 NapCat 在线状态加进你的日常检查。
@@ -65,9 +65,10 @@
    docker build -t muse-napcat-bridge .
    docker run -d --name muse-bridge --restart unless-stopped \
      --network <与 NapCat 相同的 docker 网络> \
+     -e ALLOWED_USER=<你的主号QQ> \
+     -e BRIDGE_TOKEN=<随机token，与 NapCat 配置里的一致> \
      -v ./data:/data muse-napcat-bridge
    ```
-   把 `bridge.py` 里的 `ALLOWED_USER` 改成你自己的主号 QQ。
 4. Muse 侧：用 Hook 轮询 `inbox.jsonl`（见 `examples/hook-poll.sh`），有新消息时唤醒一个处理者，由它**在一个闭环内**完成：读上下文 → 以普洱身份写回复 → 经 NapCat HTTP API `send_private_msg` 直发回 QQ。
 
 ### 踩过的坑（实现细节，重要）
@@ -75,17 +76,20 @@
 - **不要做「A 聊天回复 → B 聊天转发」的两段式**：实测中中间层会出现「只写了回复、没执行发送」或转发工具不可用的情况，消息会静默丢失。闭环必须由同一个处理者在一次唤醒内完成发送，并检查 `retcode == 0`。
 - **每条回复都要有发送回执**：NapCat 返回的 `message_id` 记进日志，用户问「怎么没回」时能逐条对账。
 - 入站侧则相反，要稳：WebSocket 推送 + 落盘队列 + 去重，任何一段挂了重启后都能续上。
+- **去重顺序不能反**：必须先把消息 append 进 `inbox.jsonl` 并 flush/fsync 成功，再记 `seen`。先记 seen 再写队列的话，两步之间崩溃 = 消息被标已见却没进队列，静默丢失。`seen` 用有序结构保存、超量时淘汰最旧的，不要用无序集合随机截断。
 
 ## 稳定性说明（重要）
 
 - **腾讯风控不可控**：NapCat 属于非官方协议，机器人号可能被踢下线或要求重新验证（错误码 168 等）。缓解：小号、Linux/Docker 版、锁版本、低频使用、固定 IP/设备。登录态失效时优先用密码回退登录（`ACCOUNT` + `NAPCAT_QUICK_PASSWORD` 环境变量），扫码兜底。
 - **版本锁定**：NapCat 与 QQ 版本不要自动升级，新版可能改变协议或触发更严检测。
 - **防积压**：消费端必须去重并丢弃过期消息。历史上曾有网关积压 165 条消息反复轰炸用户的教训。
+- **断线可观测**：bridge 处理 NapCat 的 `meta_event`（heartbeat / lifecycle）并记录连接建立/断开，在数据目录原子写入 `heartbeat.json`（`updated_at`、`last_heartbeat_at`、`connected`、`self_id`、`status_online`、`status_good`）。巡查侧读这个文件：超过 10 分钟无心跳就告警，恢复时报一句平安——不要等用户发现「怎么没回消息」才知道掉线。
 - 本通道适合日常随手聊天，不应作为关键通知的唯一通道；关键通知请双通道发送。
 
 ## 安全
 
 - NapCat 的 HTTP API / WebUI 端口**绝不要暴露到公网**，只绑内网或 Tailscale 等 VPN 网段，并设置 token。
+- **入站 WebSocket 必须鉴权**：bridge 在握手阶段校验 `Authorization: Bearer <BRIDGE_TOKEN>`（也兼容 `?access_token=` 查询参数），与 NapCat OneBot 配置里那个反向 WS 客户端条目的 `token` 对齐。没配 `BRIDGE_TOKEN` 时 bridge 拒绝所有连接（fail closed，启动日志会明确警告）——否则任何能连到 bridge 端口的人都能伪造白名单用户的消息、唤醒 Muse 并注入指令，不能只靠网络拓扑兜底。
 - QQ 密码、API token 不要提交到任何仓库；本仓库示例中的值均为占位符。
 
 ## License
