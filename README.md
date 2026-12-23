@@ -37,6 +37,7 @@
 | 文件 | 作用 |
 |---|---|
 | `bridge.py` | WebSocket 服务端，接收 NapCat 事件，过滤后写入 `inbox.jsonl` |
+| `send_reply.py` | Muse 侧发送助手：长文本分片、图片/文件发送、发送账本 `outbox.jsonl`（在服务器上运行，token 从 NapCat 配置读） |
 | `Dockerfile` | bridge 的容器镜像（python:3.12-slim + websockets） |
 | `examples/napcat-onebot-config.json` | NapCat OneBot 网络配置示例（HTTP API + 反向 WS） |
 | `examples/docker-compose.napcat.yml` | NapCat 容器编排示例（含密码回退登录） |
@@ -69,7 +70,15 @@
      -e BRIDGE_TOKEN=<随机token，与 NapCat 配置里的一致> \
      -v ./data:/data muse-napcat-bridge
    ```
-4. Muse 侧：用 Hook 轮询 `inbox.jsonl`（见 `examples/hook-poll.sh`），有新消息时唤醒一个处理者，由它**在一个闭环内**完成：读上下文 → 以普洱身份写回复 → 经 NapCat HTTP API `send_private_msg` 直发回 QQ。
+4. Muse 侧：用 Hook 轮询 `inbox.jsonl`（见 `examples/hook-poll.sh`），有新消息时唤醒一个处理者，由它**在一个闭环内**完成：读上下文 → 以助手身份写回复 → 用 `send_reply.py` 直发回 QQ（它会分片、查 retcode、落 `outbox.jsonl` 账本；收件人和 NapCat 配置路径用环境变量 `TARGET_USER` / `NAPCAT_CONFIG` 传入）。
+
+## P1 已落地（发送侧与解析增强）
+
+- **引用/合并转发解析**：`bridge.py` 解析 `reply` 段（被引用消息 id 记入记录的 `reply_to` 字段，文本加 `[引用消息]` 标记）和 `forward` 段（文本加 `[合并转发]` 标记，转发 id 记入 media）。
+- **发送助手 `send_reply.py`**：回复文本超过 1500 字按段落边界分片（单段超长才硬切）逐片发送、逐片查 `retcode`；`--image` / `--file` 用 base64:// 段发送本地图片/文件，只允许脚本同级 `outgoing/` 目录、≤25MiB；每次发送往 `data/outbox.jsonl` 追加一行账本（时间、收件人、类型、返回的 message_id、retcode、`in_reply_to`、文本预览），失败退出码非 0 且不盲目重试。已实测：文本、图片、文件三种发送均 `retcode == 0`。
+- **连发合并**：处理者在真正发送前会再拉一次最新 `inbox.jsonl`，把刚到的新消息并入本轮一起回；发送前查 `outbox.jsonl` 的 `in_reply_to`，已回复过的入站消息跳过，防重复回复。
+- **语音入站转写**：处理者收到语音时优先用 NapCat `get_record`（`out_format=mp3`）取回音频转写，取不到再用 media 里的 url 下载转写；转写文本就当用户说的话来回复，转写失败才如实说没听清（不要求用户重发或改打字）。
+- **入站媒体不落盘（明确不做）**：bridge 只记媒体的 url/file 元数据，不在入站侧下载原件；消费侧处理时按需取回即可，避免服务器囤积媒体文件。
 
 ### 踩过的坑（实现细节，重要）
 

@@ -57,13 +57,25 @@ def save_seen(seen):
 
 def seg_parse(message):
     if isinstance(message, str):
-        return message, []
+        return message, [], None
     out = []
     media = []
+    reply_to = None
     for seg in message or []:
         t = seg.get("type")
         d = seg.get("data", {})
-        if t == "text":
+        if t == "reply":
+            # 引用段：记录被引用消息 id，正文里加标记，原文由消费侧按 id 查
+            rid = d.get("id", "")
+            if rid:
+                reply_to = str(rid)
+            out.append("[引用消息]")
+        elif t == "forward":
+            # 合并转发段：加标记并把转发 id 记进 media
+            fid = d.get("id", "")
+            out.append("[合并转发]")
+            media.append({"type": "forward", "id": fid})
+        elif t == "text":
             out.append(d.get("text", ""))
         elif t == "image":
             out.append("[图片]")
@@ -81,7 +93,7 @@ def seg_parse(message):
             out.append("[表情]")
         elif t == "at":
             out.append("[@%s]" % d.get("qq", ""))
-    return "".join(out).strip(), media
+    return "".join(out).strip(), media, reply_to
 
 def process_request(connection, request):
     # 握手阶段鉴权：Authorization: Bearer <token>，或 ?access_token=<token>
@@ -133,11 +145,12 @@ async def handler(ws):
             mid = str(ev.get("message_id"))
             if mid in seen:
                 continue
-            text, media = seg_parse(ev.get("message"))
+            text, media, reply_to = seg_parse(ev.get("message"))
             if not text and not media:
                 continue
             rec = {"ts": ev.get("time", int(time.time())), "message_id": mid,
-                   "user_id": ev.get("user_id"), "text": text, "media": media}
+                   "user_id": ev.get("user_id"), "text": text, "media": media,
+                   "reply_to": reply_to}
             # 先落 inbox 并刷盘成功，再记 seen：反过来会在崩溃时静默丢消息
             with open(INBOX, "a") as f:
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
