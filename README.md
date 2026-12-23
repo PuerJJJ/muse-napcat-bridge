@@ -44,7 +44,7 @@
 
 ## 快速开始
 
-1. 准备一台常开的 Linux 服务器（下称 dc），和一个 QQ 小号（**不要用主号当机器人号**）。
+1. 准备一台常开的 Linux 服务器，和一个 QQ 小号（**不要用主号当机器人号**）。
 2. 按 `examples/docker-compose.napcat.yml` 启动 NapCat，扫码登录小号；在 NapCat 配置里：
    - 开启 HTTP API（建议只监听内网/VPN 网段并设置 token）
    - 添加 WebSocket 客户端指向 bridge：`ws://muse-bridge:8765`
